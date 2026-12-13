@@ -2,89 +2,108 @@
 
 ![Linux Time Machine](docs/project-banner.webp)
 
-Take a snapshot of the running Linux root filesystem before an upgrade, or capture complete system disks from rescue media for bare-metal recovery. Linux Time Machine uses Snapper for live checkpoints and a separate raw imaging tool for offline backups.
+Linux Time Machine is a **native Linux desktop app** for taking system snapshots before an upgrade, preparing a root rollback, and creating verified images of whole disks. It opens from your applications menu and runs locally without a browser, web server, or network connection.
 
-| Goal | Command | Coverage |
+| If you want to… | Open | What it covers |
 | --- | --- | --- |
-| Save the running OS | `system.py snapshot` | Root (`/`) and every other configured Snapper profile |
-| Return to an earlier OS version | `system.py rollback NUMBER` | Root on compatible Btrfs boot layouts, with explicit confirmation |
-| Capture the entire machine's on-disk state | `system.py image` | Every byte on each selected offline disk, including partition tables, boot sectors, EFI, OS and user data |
-| Recover individual project files | `server.py` | Optional unprivileged folder dashboard, described below |
+| Save the running system before a change | **System snapshots → Take snapshot** | The Linux root filesystem and every configured Snapper profile |
+| Return to a previous root filesystem | **System snapshots → Roll back root** | Root only, on compatible Btrfs boot layouts |
+| Back up a machine before replacing its drives | **Disk images → Create image set** | Every byte on each selected offline disk, including partitions, boot sectors and EFI data |
+| Check an existing backup | **Disk images → Verify image set** | The size and SHA-256 checksum of each image in the manifest |
 
-## Get started on Linux
+**For complete system coverage, image every disk that holds boot files, the OS or user data.** A live root snapshot can omit separate volumes. A snapshot kept on the original disk can also be lost with that disk.
 
-Use Python 3.11 or newer and util-linux. Live snapshots also require [Snapper](https://snapper.io/) with CSV output and a supported root configuration. Disk imaging works independently of Snapper and the filesystem on the source disks.
+## Install the desktop app
+
+Use your distribution's package manager to install the following components.
+
+- Python 3.11 or newer at `/usr/bin/python3`, with Tkinter and Tk 8.6
+- Polkit with `/usr/bin/pkexec` and a desktop authentication agent
+- util-linux with `lsblk` and `findmnt`
+- [Snapper](https://snapper.io/) with CSV output for live snapshots, plus `btrfs-progs` for Btrfs administration
+
+Tk uses X11 or XWayland. Disk imaging works independently of Snapper. There are no Python packages to install with pip.
+
+[Download the source ZIP](https://github.com/cuzzaintit321/linux-time-machine/archive/refs/heads/main.zip), extract it and run `sudo sh install.sh` inside the extracted directory. Alternatively, use Git.
 
 ```bash
 git clone https://github.com/cuzzaintit321/linux-time-machine.git
 cd linux-time-machine
-python3 -I system.py --help
+sudo sh install.sh
 ```
 
-Run privileged operations only from a trusted checkout. The system commands run locally in a terminal. The web server cannot trigger them and should run as a regular user.
+Open **Linux Time Machine** from your applications menu or run `linux-time-machine` as your regular user. The window starts without taking a snapshot. Polkit requests administrator approval when the app runs a system operation. Never run the desktop window with sudo.
 
-## Snapshot the running system
+The installer copies the launcher, system helper and desktop entry to `/usr/local`. It leaves your disk layout, boot loader and Snapper configuration unchanged. To update, rerun the installer from an updated, trusted checkout.
 
-Check your storage layout and review existing profiles.
+## Take a system snapshot
+
+1. Open **System snapshots** and choose **Load snapshots**. Approve the system prompt. The table lists snapshots of the root profile.
+2. Choose **View coverage** and read the Activity panel. Check which profiles cover `/`, `/home`, `/var` and any separate boot volumes.
+3. Pause applications that write across volumes. Choose **Take snapshot** and review the paths.
+4. Wait for completion, then choose **Load snapshots** again. Record the new root number and the shared `ltm-` description.
+
+Snapper captures root first, then each additional profile in sequence. Each profile has its own numbering. If a capture fails, earlier snapshots remain. Use the shared description to identify a partial set before retrying. Manage retention and free space through Snapper.
+
+### If no root profile is configured
+
+Linux Time Machine requires exactly one Snapper profile for `/`. Inspect the existing layout first.
 
 ```bash
 findmnt -no SOURCE,FSTYPE,OPTIONS /
 sudo snapper list-configs
-sudo python3 -I system.py plan
 ```
 
-If your Btrfs root has no profile, check your distribution's Snapper setup first. On a compatible installation with no existing root profile or conflicting `/.snapshots` directory, the standard setup command is `sudo snapper -c root create-config /`. Creating a profile does not configure a boot loader.
+On Btrfs, inspect nested subvolumes with `sudo btrfs subvolume list /`. They need their own profiles even when they do not appear in the mount list. Follow your distribution's Snapper guidance. On a compatible installation without a root profile or a conflicting `/.snapshots` directory, the usual setup command is `sudo snapper -c root create-config /`.
 
-The plan requires one profile targeting exactly `/`. It lists the configured paths and other mounts. Review separate `/home`, `/var`, `/boot` and EFI storage. Btrfs snapshots do not recurse into nested subvolumes. Check those separately with `sudo btrfs subvolume list /`. Configure additional profiles for the subvolumes you want captured. Use offline imaging for complete disk coverage.
+## Roll back after a system change
+
+Use this only on a machine already configured for [Snapper root rollback](https://manpages.opensuse.org/Tumbleweed/snapper/snapper.8.en.html). Check that your rescue media works and you have an independent backup.
+
+Select a root snapshot, choose **Roll back root**, and check the number and date. For snapshot 42 the confirmation is `ROOT-42`. The helper checks the selection again before asking Snapper to prepare the rollback. On a classic supported layout, Snapper preserves the current root and prepares a writable copy of the chosen snapshot. The app leaves rebooting to you.
+
+**Separate volumes remain at their current versions.** Check that the kernel, boot files and restored modules are compatible before rebooting. The helper blocks explicit root subvolume pins it detects in the current kernel arguments or fstab. It cannot validate every boot loader.
+
+## Create a complete disk image
+
+To capture the installed OS, start from a Linux rescue environment. Use the desktop app in a graphical rescue session with Polkit, or use the command line below. Leave all source disks unmounted, with swap, encryption mappings, RAID and volume groups on those disks inactive.
+
+1. Mount a separate, access-controlled backup filesystem. Allow space for the full capacity of every selected disk. Images are uncompressed and can contain deleted files and secrets.
+2. Open **Disk images → Scan disks**. Select each offline source disk by device, model and capacity. Hold Ctrl to select multiple disks.
+3. Choose **Create image set** and select the backup filesystem's mount point. Review the source devices and destination before approving.
+4. Wait for **Verified image set** in Activity. Keep the entire directory, including `manifest.json` and all `disk-N.img` files. A directory ending in `.incomplete` is an unfinished backup.
+5. Choose **Verify image set** to check the saved images again. Enter the full directory path or leave it empty to browse.
+
+The app opens sources read-only and requests exclusive access. It checks image sizes and SHA-256 checksums before publishing the completed set. Checksums detect changes to the saved bytes. They cannot establish that the machine will boot.
+
+**Bare-metal recovery requires a separate disk imaging utility.** Verify the set and match each image to a replacement disk using the manifest, logical sector size and capacity. Writing an image overwrites its destination. Test recovery on spare hardware. Firmware settings, UEFI NVRAM entries and TPM state are outside the images.
+
+## Command line and rescue media
+
+The same helper runs without a graphical session. From a trusted checkout, inspect coverage and history with the following commands.
 
 ```bash
-sudo python3 -I system.py snapshot
+python3 -I system.py --help
+sudo python3 -I system.py plan
 sudo python3 -I system.py list
 ```
 
-Each run creates a read-only root snapshot first, then one per remaining profile. The snapshots share an `ltm-` description. Each profile has its own snapshot numbers. Capture is sequential, so quiesce databases and other writers when consistency across volumes matters. If a profile fails, the command stops and keeps earlier snapshots. Review the printed set name before retrying. Monitor free space and manage retention through Snapper.
+Run `sudo python3 -I system.py snapshot` to capture configured profiles. To review root rollback, replace 42 with your root snapshot number and run `sudo python3 -I system.py rollback 42`. It stops before making changes unless you also supply the matching `--confirm ROOT-42` argument.
 
-### Root rollback
-
-Use only on installations already configured for [Snapper root rollback](https://manpages.opensuse.org/Tumbleweed/snapper/snapper.8.en.html). Confirm you have working rescue media and a separate backup. Replace 42 with a snapshot number from the root profile.
-
-```bash
-sudo python3 -I system.py rollback 42
-```
-
-This first command lists root snapshots and stops without changing the boot target. After checking the number, confirm with `sudo python3 -I system.py rollback 42 --confirm ROOT-42`. On a classic supported layout, Snapper saves the current state and prepares a writable root from the chosen snapshot for the next boot. The tool leaves rebooting to you.
-
-The command rejects explicit root subvolume pins detected in the kernel command line or fstab. It cannot validate every boot loader. Separate volumes, including independently mounted kernels or EFI files, remain at their current versions. Check kernel and module compatibility before rebooting. Never assume that a successful snapshot means the system can boot from it.
-
-## Capture all system disks offline
-
-Boot a Linux rescue environment with Python and util-linux. Leave the installed system disks unmounted, with swap, encryption mappings, RAID and volume groups on those disks inactive. Mount a separate, trusted, access-controlled backup filesystem with room for the full capacity of every source disk. Use a filesystem that supports large files and Unix permissions.
+For offline imaging, substitute the actual backup mount and source disks. For verification, use the completed directory printed by the image command.
 
 ```bash
 lsblk -o PATH,TYPE,SIZE,MODEL,FSTYPE,MOUNTPOINTS
-```
-
-Identify the whole disks containing the OS, boot files and data. In this example the machine spans two disks and the external backup filesystem is mounted at `/mnt/backup`. Substitute your actual paths and omit the second device for a single-disk installation.
-
-```bash
 sudo python3 -I system.py image /mnt/backup /dev/nvme0n1 /dev/sda
-```
-
-The tool opens the source disks read-only with an exclusive claim, streams each to a raw image and verifies the saved bytes against SHA-256. It prints the completed directory only after all images verify. A failed copy can leave a directory ending in `.incomplete`. Never rely on that directory for recovery.
-
-To verify again, substitute the directory printed by the command.
-
-```bash
 sudo python3 -I system.py verify /mnt/backup/ltm-SET-NAME
 ```
 
-Each `disk-N.img` is a raw whole-disk image. The accompanying `manifest.json` maps image order to source devices, sizes, sector information and checksums. Store the manifest with the images. Unencrypted disk content, deleted data and secrets can all appear in these files. Protect the backup accordingly.
+## Existing folder backups
 
-For bare-metal recovery, verify the set first and use a trusted rescue imaging utility to restore each image to its corresponding whole replacement disk with matching logical sector size and sufficient capacity. This overwrites the destination. The app does not write images back to disks. Firmware settings, UEFI NVRAM entries, TPM state and disks you omit are outside the images. Test recovery on spare hardware before relying on it.
+The original folder dashboard remains available for existing SQLite workspaces. The desktop installer does not start or install that server. Its folder archives and timeline are separate from system snapshots.
 
-## Optional folder dashboard
-
-The dashboard has its own SQLite history and archive format. It operates independently of system snapshots. Run the following examples from the checkout as a regular user.
+<details>
+<summary>Folder recovery, demo and Docker instructions</summary>
 
 ### Try a folder rollback with sample files
 
@@ -105,7 +124,7 @@ Open [the dashboard](http://127.0.0.1:8780). The demo creates two versions of a 
 
 Press Ctrl+C to stop the server. To reopen this demo in the same shell, run `python3 server.py --data "$demo_dir" --rollback archive`. Leave off `--demo` when reopening an existing workspace.
 
-## Folder storage modes
+### Folder storage modes
 
 | Startup option | What gets saved | Available recovery |
 | --- | --- | --- |
@@ -146,7 +165,7 @@ python3 server.py --source "$HOME/ltm-project" \
 
 Create the subvolume once. On later starts, run only the server command. Use a dedicated subvolume accessible through its parent directory. An independently mounted source, nested subvolumes and mount points inside the tree are unsupported.
 
-## Track a folder change
+### Track a folder change
 
 | Snapshot type | When to use it |
 | --- | --- |
@@ -160,7 +179,7 @@ Create the subvolume once. On later starts, run only the server command. Use a d
 
 **Restore selected** verifies the archive and copies only the checked files into a new recovery folder. The source stays untouched. **Roll back folder** replaces the entire source, regardless of which files are checked.
 
-## Folder rollback precautions
+### Folder rollback precautions
 
 - Keep an independent backup on another device. Snapshots and archives on the same disk can be lost together.
 - Use a private folder owned by your account. Keep history outside the source. Avoid system paths, your entire home directory, live databases and shared trees. Rollback mode rejects links, special files, special permission bits and files owned by other users.
@@ -169,7 +188,7 @@ Create the subvolume once. On later starts, run only the server command. Use a d
 - Archive rollback preserves regular file contents, empty directories and ordinary mode bits. It does not preserve ownership, groups, timestamps, ACLs or extended attributes. Separate-file recovery uses private file and directory permissions.
 - Run one server per workspace. Keep it on loopback. The dashboard checks the session token, Host and browser Origin for writes. There is no user login, TLS or archive encryption.
 
-## What happens during folder rollback
+### What happens during folder rollback
 
 The server verifies the saved archive against the database, prepares a replacement in a private sibling directory, and checks its contents and modes. It then saves the current folder, checks the preview again and exchanges the two directories in one filesystem operation. The old tree remains available after the swap.
 
@@ -185,7 +204,7 @@ Inspect hidden folders and unindexed snapshots before removing anything. A faile
 
 Archive limits apply in every mode. Each archive allows 10 GiB of uncompressed members, 100,000 entries and a 16 MiB manifest. The dashboard lists up to 1,000 files per version and 1,000 changes per saved comparison. Whole-folder rollback uses the complete version.
 
-## Docker demo
+### Docker demo
 
 ```bash
 docker compose up --build -d --wait
@@ -193,20 +212,16 @@ docker compose up --build -d --wait
 
 Open [the dashboard](http://127.0.0.1:8780) and click **Load demo history**. The supplied Compose setup uses a named volume and separate-file recovery. Run the host commands above for whole-folder rollback. Stop with `docker compose down` to retain the demo volume.
 
+</details>
+
 ## Development and testing
 
 ```bash
 python3 -m unittest discover -s tests -v
-node --check web/app.js
+desktop-file-validate linux-time-machine.desktop
 ```
 
-Node.js is optional for the syntax check. The system tests simulate Snapper and disk access, exercise the image writer and verify corruption detection. They do not change the host boot target. The folder tests exercise archive integrity, HTTP request checks, preview validation, rollback, undo and snapshot pairing. The native test is skipped unless you specify a writable Btrfs test directory.
-
-```bash
-LTM_BTRFS_TEST_DIR="$HOME" python3 -m unittest discover -s tests -p test_rollback.py -v
-```
-
-Use this command only when the selected test directory is on Btrfs. The test prints its temporary workspace and leaves the test subvolumes for inspection.
+The tests use simulated Snapper responses and disk devices. The window smoke test needs Tk and a display or Xvfb. The optional native folder test uses a writable Btrfs directory specified by `LTM_BTRFS_TEST_DIR` and leaves its test subvolumes for inspection. Test real boot recovery and disk imaging on disposable hardware before relying on them.
 
 ## Commercial Licensing
 

@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Linux Time Machine
+Comment=Create system snapshots and verify offline disk images
+Exec=/usr/local/bin/linux-time-machine
+Icon=drive-harddisk
+Terminal=false
+Categories=System;
+Keywords=Snapper;Btrfs;Recovery;Backup;
