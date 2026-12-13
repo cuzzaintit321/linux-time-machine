@@ -66,6 +66,7 @@ class DesktopTests(unittest.TestCase):
             with tempfile.TemporaryFile() as log:
                 x = subprocess.Popen(['Xvfb', '-displayfd', '1', '-nolisten', 'tcp'],
                                      stdout=subprocess.PIPE, stderr=log, text=True)
+                self.addCleanup(x.stdout.close)
                 self.addCleanup(x.wait, timeout=5)
                 self.addCleanup(x.terminate)
                 display = x.stdout.readline().strip()
