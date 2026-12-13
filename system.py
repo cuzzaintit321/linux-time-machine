@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/python3 -I
 """Linux Time Machine system snapshots and offline whole-disk images."""
 import argparse
 import csv
@@ -72,9 +72,30 @@ def check_boot(cmdline, fstab):
         raise ValueError('Explicit root subvolume detected. Use your boot manager recovery procedure')
 
 
-def live(action, number=None, confirm=None):
+def overview(profiles, filesystems):
+    """Return only root snapshot IDs for the desktop rollback picker."""
+    root = next(name for name, path in profiles.items() if path == '/')
+    output = command('snapper', '-c', root, '--csvout', '--no-headers', '--separator', ',',
+                     'list', '--columns', 'number,date,description')
+    rows = []
+    for raw, date, description in csv.reader(io.StringIO(output)):
+        number = int(raw.strip(' *+-'))
+        if number > 0:
+            rows.append([number, date, description])
+    excluded = [fs['target'] for fs in filesystems if fs['target'] not in profiles.values()
+                and not any(Path(fs['target']).is_relative_to(p)
+                            for p in ('/proc', '/sys', '/dev', '/run'))]
+    root_type = next(fs['fstype'] for fs in filesystems if fs['target'] == '/')
+    return dict(root=root, filesystem=root_type, profiles=profiles, other=excluded,
+                snapshots=sorted(rows, reverse=True))
+
+
+def live(action, number=None, confirm=None, expected=None):
     profiles = configs()
     filesystems = mounts()
+    if action == 'overview':
+        print(json.dumps(overview(profiles, filesystems)))
+        return
     root = plan(profiles, filesystems)
     if action == 'plan':
         return
@@ -92,6 +113,11 @@ def live(action, number=None, confirm=None):
         print(f'Only / ({root}) will be rolled back to #{number}. Separate volumes remain unchanged.')
         if confirm != f'ROOT-{number}':
             raise ValueError(f'Check boot support and the list above, then pass --confirm ROOT-{number}')
+        if expected is not None:
+            current = overview(profiles, filesystems)
+            if not any(json.dumps([root, *row]) == expected and row[0] == number
+                       for row in current['snapshots']):
+                raise ValueError('Snapshot selection changed. Refresh the list.')
         check_boot(Path('/proc/cmdline').read_text(), Path('/etc/fstab').read_text())
         print(command('snapper', '-c', root, 'rollback', str(number)))
         print('Snapper completed. Check boot configuration before rebooting manually.')
@@ -206,9 +232,11 @@ def main():
         commands.add_parser(name, help={'plan': 'Show configured volumes and other mounts',
             'snapshot': 'Snapshot / and all other Snapper profiles',
             'list': 'List snapshots by profile'}[name])
+    commands.add_parser('overview', help='Print system coverage and root snapshots as JSON')
     roll = commands.add_parser('rollback', help='Preview or request Snapper root rollback')
     roll.add_argument('number', type=int)
     roll.add_argument('--confirm')
+    roll.add_argument('--expected', help=argparse.SUPPRESS)
     capture = commands.add_parser('image', help='Image offline disks to a separate mounted filesystem')
     capture.add_argument('destination', type=Path)
     capture.add_argument('disks', nargs='+')
@@ -222,7 +250,8 @@ def main():
     elif args.action == 'image':
         image(args.destination, args.disks)
     else:
-        live(args.action, getattr(args, 'number', None), getattr(args, 'confirm', None))
+        live(args.action, getattr(args, 'number', None), getattr(args, 'confirm', None),
+             getattr(args, 'expected', None))
 
 
 if __name__ == '__main__':
