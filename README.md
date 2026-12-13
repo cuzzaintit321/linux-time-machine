@@ -2,19 +2,95 @@
 
 ![Linux Time Machine](docs/project-banner.webp)
 
-Save a working version of a Linux folder, compare it with a later version, and bring back one file or the entire folder. Linux Time Machine runs a local web dashboard and stores its history in SQLite.
+Take a snapshot of the running Linux root filesystem before an upgrade, or capture complete system disks from rescue media for bare-metal recovery. Linux Time Machine uses Snapper for live checkpoints and a separate raw imaging tool for offline backups.
 
-The workflow takes inspiration from [Snapper](https://snapper.io/). You can pair snapshots before and after a change, capture hourly versions, and undo a rollback using an automatic safety snapshot.
+| Goal | Command | Coverage |
+| --- | --- | --- |
+| Save the running OS | `system.py snapshot` | Root (`/`) and every other configured Snapper profile |
+| Return to an earlier OS version | `system.py rollback NUMBER` | Root on compatible Btrfs boot layouts, with explicit confirmation |
+| Capture the entire machine's on-disk state | `system.py image` | Every byte on each selected offline disk, including partition tables, boot sectors, EFI, OS and user data |
+| Recover individual project files | `server.py` | Optional unprivileged folder dashboard, described below |
 
-**Scope** — Use a dedicated folder or Btrfs subvolume you own. Linux Time Machine does not manage boot entries, change the default root subvolume, or roll back a running operating system.
+## Get started on Linux
 
-## Try a rollback with sample files
-
-Use Linux with Python 3.11 or newer, Git and a browser. The app uses the Python standard library. No pip or npm installation is required. Run it as your regular user.
+Use Python 3.11 or newer and util-linux. Live snapshots also require [Snapper](https://snapper.io/) with CSV output and a supported root configuration. Disk imaging works independently of Snapper and the filesystem on the source disks.
 
 ```bash
 git clone https://github.com/cuzzaintit321/linux-time-machine.git
 cd linux-time-machine
+python3 -I system.py --help
+```
+
+Run privileged operations only from a trusted checkout. The system commands run locally in a terminal. The web server cannot trigger them and should run as a regular user.
+
+## Snapshot the running system
+
+Check your storage layout and review existing profiles.
+
+```bash
+findmnt -no SOURCE,FSTYPE,OPTIONS /
+sudo snapper list-configs
+sudo python3 -I system.py plan
+```
+
+If your Btrfs root has no profile, check your distribution's Snapper setup first. On a compatible installation with no existing root profile or conflicting `/.snapshots` directory, the standard setup command is `sudo snapper -c root create-config /`. Creating a profile does not configure a boot loader.
+
+The plan requires one profile targeting exactly `/`. It lists the configured paths and other mounts. Review separate `/home`, `/var`, `/boot` and EFI storage. Btrfs snapshots do not recurse into nested subvolumes. Check those separately with `sudo btrfs subvolume list /`. Configure additional profiles for the subvolumes you want captured. Use offline imaging for complete disk coverage.
+
+```bash
+sudo python3 -I system.py snapshot
+sudo python3 -I system.py list
+```
+
+Each run creates a read-only root snapshot first, then one per remaining profile. The snapshots share an `ltm-` description. Each profile has its own snapshot numbers. Capture is sequential, so quiesce databases and other writers when consistency across volumes matters. If a profile fails, the command stops and keeps earlier snapshots. Review the printed set name before retrying. Monitor free space and manage retention through Snapper.
+
+### Root rollback
+
+Use only on installations already configured for [Snapper root rollback](https://manpages.opensuse.org/Tumbleweed/snapper/snapper.8.en.html). Confirm you have working rescue media and a separate backup. Replace 42 with a snapshot number from the root profile.
+
+```bash
+sudo python3 -I system.py rollback 42
+```
+
+This first command lists root snapshots and stops without changing the boot target. After checking the number, confirm with `sudo python3 -I system.py rollback 42 --confirm ROOT-42`. On a classic supported layout, Snapper saves the current state and prepares a writable root from the chosen snapshot for the next boot. The tool leaves rebooting to you.
+
+The command rejects explicit root subvolume pins detected in the kernel command line or fstab. It cannot validate every boot loader. Separate volumes, including independently mounted kernels or EFI files, remain at their current versions. Check kernel and module compatibility before rebooting. Never assume that a successful snapshot means the system can boot from it.
+
+## Capture all system disks offline
+
+Boot a Linux rescue environment with Python and util-linux. Leave the installed system disks unmounted, with swap, encryption mappings, RAID and volume groups on those disks inactive. Mount a separate, trusted, access-controlled backup filesystem with room for the full capacity of every source disk. Use a filesystem that supports large files and Unix permissions.
+
+```bash
+lsblk -o PATH,TYPE,SIZE,MODEL,FSTYPE,MOUNTPOINTS
+```
+
+Identify the whole disks containing the OS, boot files and data. In this example the machine spans two disks and the external backup filesystem is mounted at `/mnt/backup`. Substitute your actual paths and omit the second device for a single-disk installation.
+
+```bash
+sudo python3 -I system.py image /mnt/backup /dev/nvme0n1 /dev/sda
+```
+
+The tool opens the source disks read-only with an exclusive claim, streams each to a raw image and verifies the saved bytes against SHA-256. It prints the completed directory only after all images verify. A failed copy can leave a directory ending in `.incomplete`. Never rely on that directory for recovery.
+
+To verify again, substitute the directory printed by the command.
+
+```bash
+sudo python3 -I system.py verify /mnt/backup/ltm-SET-NAME
+```
+
+Each `disk-N.img` is a raw whole-disk image. The accompanying `manifest.json` maps image order to source devices, sizes, sector information and checksums. Store the manifest with the images. Unencrypted disk content, deleted data and secrets can all appear in these files. Protect the backup accordingly.
+
+For bare-metal recovery, verify the set first and use a trusted rescue imaging utility to restore each image to its corresponding whole replacement disk with matching logical sector size and sufficient capacity. This overwrites the destination. The app does not write images back to disks. Firmware settings, UEFI NVRAM entries, TPM state and disks you omit are outside the images. Test recovery on spare hardware before relying on it.
+
+## Optional folder dashboard
+
+The dashboard has its own SQLite history and archive format. It operates independently of system snapshots. Run the following examples from the checkout as a regular user.
+
+### Try a folder rollback with sample files
+
+Use Linux with Python 3.11 or newer, Git and a browser. The app uses the Python standard library. No pip or npm installation is required. Run it as your regular user.
+
+```bash
 demo_dir=$(mktemp -d)
 echo "$demo_dir"
 python3 server.py --data "$demo_dir" --rollback archive --demo
@@ -29,7 +105,7 @@ Open [the dashboard](http://127.0.0.1:8780). The demo creates two versions of a 
 
 Press Ctrl+C to stop the server. To reopen this demo in the same shell, run `python3 server.py --data "$demo_dir" --rollback archive`. Leave off `--demo` when reopening an existing workspace.
 
-## Choose a storage mode
+## Folder storage modes
 
 | Startup option | What gets saved | Available recovery |
 | --- | --- | --- |
@@ -70,7 +146,7 @@ python3 server.py --source "$HOME/ltm-project" \
 
 Create the subvolume once. On later starts, run only the server command. Use a dedicated subvolume accessible through its parent directory. An independently mounted source, nested subvolumes and mount points inside the tree are unsupported.
 
-## Track a change
+## Track a folder change
 
 | Snapshot type | When to use it |
 | --- | --- |
@@ -84,7 +160,7 @@ Create the subvolume once. On later starts, run only the server command. Use a d
 
 **Restore selected** verifies the archive and copies only the checked files into a new recovery folder. The source stays untouched. **Roll back folder** replaces the entire source, regardless of which files are checked.
 
-## Before using real data
+## Folder rollback precautions
 
 - Keep an independent backup on another device. Snapshots and archives on the same disk can be lost together.
 - Use a private folder owned by your account. Keep history outside the source. Avoid system paths, your entire home directory, live databases and shared trees. Rollback mode rejects links, special files, special permission bits and files owned by other users.
@@ -93,7 +169,7 @@ Create the subvolume once. On later starts, run only the server command. Use a d
 - Archive rollback preserves regular file contents, empty directories and ordinary mode bits. It does not preserve ownership, groups, timestamps, ACLs or extended attributes. Separate-file recovery uses private file and directory permissions.
 - Run one server per workspace. Keep it on loopback. The dashboard checks the session token, Host and browser Origin for writes. There is no user login, TLS or archive encryption.
 
-## What happens during rollback
+## What happens during folder rollback
 
 The server verifies the saved archive against the database, prepares a replacement in a private sibling directory, and checks its contents and modes. It then saves the current folder, checks the preview again and exchanges the two directories in one filesystem operation. The old tree remains available after the swap.
 
@@ -124,7 +200,7 @@ python3 -m unittest discover -s tests -v
 node --check web/app.js
 ```
 
-Node.js is optional for the syntax check. The test suite exercises archive integrity, HTTP request checks, preview validation, rollback, undo and snapshot pairing. The native test is skipped unless you specify a writable Btrfs test directory.
+Node.js is optional for the syntax check. The system tests simulate Snapper and disk access, exercise the image writer and verify corruption detection. They do not change the host boot target. The folder tests exercise archive integrity, HTTP request checks, preview validation, rollback, undo and snapshot pairing. The native test is skipped unless you specify a writable Btrfs test directory.
 
 ```bash
 LTM_BTRFS_TEST_DIR="$HOME" python3 -m unittest discover -s tests -p test_rollback.py -v
