@@ -2,7 +2,7 @@
 
 ![linux-time-machine project banner](docs/project-banner.webp)
 
-A local web dashboard for snapshot history, file browsing, content comparisons, SHA-256 verification, and recovery into separate folders. Python standard library + SQLite + HTML/CSS/JavaScript, with an optional Docker Compose setup.
+A local web dashboard for snapshot history, file browsing, content comparisons, SHA-256 verification, separate-file recovery, and optional whole-folder rollback. Python standard library + SQLite + HTML/CSS/JavaScript, with an optional Docker Compose setup.
 
  It reuses the archive engine from the Backup & Restore Toolkit and adds a browser interface, history database, selected-file recovery, and local request protections. 
 
@@ -36,7 +36,42 @@ python3 server.py --data "$HOME/.local/share/linux-time-machine" \
   --source "$HOME/Documents/backup-demo"
 ```
 
-The source must already exist. Source/data paths are fixed at startup, not supplied by the browser. App data must be outside the source tree, and source files cannot be inside backup/recovery storage. A custom source is read for backups; the app does not modify it. Stop active writers first: these backups are not atomic filesystem snapshots or database-native backups.
+The source must already exist. Source/data paths are fixed at startup, not supplied by the browser. App data must be outside the source tree, and source files cannot be inside backup/recovery storage. This default configuration only reads the custom source. Stop active writers first: these backups are not atomic filesystem snapshots or database-native backups.
+
+## Snapper-style snapshots and rollback
+
+Try this in a fresh workspace with fictional files first.
+
+```bash
+python3 server.py --data "$(mktemp -d)" --rollback archive --demo
+```
+
+Open http://127.0.0.1:8780 and select the first demo snapshot. **Preview rollback** compares the entire live folder with that point. Review the target and counts, stop all writers, then type `ROLL BACK`. The first version brings back `retired.txt`, removes `release-notes.txt` from the active folder and returns the port to 8080. To undo, select the new **safety** snapshot and preview another rollback.
+
+For your own dedicated folder use one of these modes as an unprivileged user on loopback. Keep the same source and data paths on restart.
+
+```bash
+python3 server.py --source "$HOME/Documents/backup-demo" \
+  --data "$HOME/.local/share/ltm-demo" --rollback archive
+```
+
+- **Single** creates an independent numbered checkpoint. Choose **Pre** before a change and **Post** afterward, selecting the matching Pre. The Compare tab automatically selects that baseline.
+- **Timeline** captures once per hour while the server runs if started with `--hourly`. Refresh to see new points. There is no automatic cleanup. Monitor free space.
+- **Archive** builds a full verified archive each time. It restores regular file contents, empty folders and ordinary mode bits. Ownership, groups, timestamps, ACLs and extended attributes are outside the archive rollback contract.
+- **Btrfs** adds a read-only copy-on-write subvolume snapshot under `backups/<id>` and creates a writable clone for rollback. It still builds the index and full archive, so the archive size limits and disk costs apply. The native snapshot and source must reside on the same Btrfs filesystem. Use a dedicated unmounted subvolume with a writable parent, btrfs-progs and permission to create snapshots. No sudo is invoked.
+
+For example, on Btrfs with two unused paths under your home directory, run
+
+```bash
+btrfs subvolume create "$HOME/ltm-test-work"
+python3 server.py --source "$HOME/ltm-test-work" --data "$HOME/ltm-test-history" --rollback btrfs
+```
+
+This is a folder-level workflow inspired by [Snapper](https://manpages.opensuse.org/Tumbleweed/snapper/snapper.8.en.html). It does not change the boot target or roll back a running OS. Do not use it on system paths, your home directory, live databases or shared trees. Use only trusted, private trees. Mounts, nested subvolumes, links, special files, special mode bits and other users' files are unsupported. Existing snapshots without rollback metadata remain available for separate-file recovery only.
+
+Rollback verifies the archive, stages and verifies the replacement, saves a safety point, rechecks the live tree, then exchanges directories with Linux `renameat2(RENAME_EXCHANGE)`. Unsupported exchanges fail without a two-step fallback. The preview counts paths and shows the first 20 changes. It covers content and ordinary permissions, not all Btrfs metadata. The revision check cannot exclude concurrent writes after the final scan. Open descriptors can keep writing to the old tree. Close applications before capture and rollback, then reopen them.
+
+The old tree remains at a private sibling path `.ltm-*/tree` displayed after success. Interrupted or failed operations may also leave staging trees or unindexed Btrfs snapshots. Inspect these manually. Never assume a hidden tree is disposable. Keep independent backups on another device.
 
 ## Features and integrity rules
 
@@ -46,9 +81,9 @@ The source must already exist. Source/data paths are fixed at startup, not suppl
 - **Verify:** read the archive and validate every member/checksum against its manifest and the saved database manifest. A failed check marks the snapshot as failed.
 - **Restore selected:** verify the whole archive, copy selected files into a fresh staging folder, verify their hashes again, then expose a new recovery folder and journal record.
 
-**Restore never overwrites your source.** Every successful restore creates a separate folder. The app does not offer automatic replacement, deletion, retention policies, scheduled backups, or cloud upload. Unreadable/changing files can fail a snapshot. Symlinks are skipped with a terminal warning; special files are unsupported. Source and storage trees must be controlled by your user: this is not hardened against another local user concurrently manipulating filesystem paths.
+**Restore never overwrites your source.** Every successful restore creates a separate folder. Whole-folder rollback is a separate opt-in operation. Unreadable/changing files can fail a snapshot. Symlinks are skipped with a terminal warning; special files are unsupported. Source and storage trees must be controlled by your user: this is not hardened against another local user concurrently manipulating filesystem paths.
 
-Restored regular files use permissions `0600`; directories use `0700`. Original ownership, timestamps, executable bits, ACLs, extended attributes, devices, symlinks, and hardlink relationships are not preserved. Full empty-directory recovery is not offered by the selected-file UI. These are document/configuration snapshots, not bootable system images.
+Selected-file recoveries use permissions `0600`; directories use `0700`. Original ownership, timestamps, executable bits, ACLs, extended attributes, devices, symlinks, and hardlink relationships are not preserved. Full empty-directory recovery is not offered by the selected-file UI. These are document/configuration snapshots, not bootable system images.
 
 Archive validation rejects unsafe paths, unsupported entries, duplicate members, unlisted entries, and checksum mismatches. Limits inherited from the archive toolkit are 10 GiB of uncompressed members (including manifest), 100,000 entries, and a 16 MiB manifest. The UI lists the first 1,000 alphabetically sorted file paths, supports up to 1,000 selected paths per restore, and displays up to 1,000 changed paths per comparison. Counts cover the full manifests; browsing/filtering covers only the displayed subset. The recovery journal displays the latest 30 successful operations while its total count covers all records.
 
@@ -85,9 +120,7 @@ node --check web/app.js
 bash -n publish.sh
 ```
 
-Thirteen automated tests use temporary directories, real archives, SQLite, and local HTTP requests. They cover persistent history, archive verification, additions/changes/removals, exact restored bytes, unchanged source content, unique recovery folders, unsafe/missing/duplicate selections, corrupt/unlisted archive entries, guarded demo initialization, storage placement, session/Origin/Host protections, and rejection of arbitrary HTTP file access. The complete HTTP lifecycle smoke test is also exercised against a disposable workspace, with its recovered bytes and unchanged source checked on disk.
-
-Node is optional for JavaScript syntax checks; it is not an app runtime dependency. Docker is unavailable and browser preview is unavailable under the current managed environment's browser-tool rules, so full container startup and visual browser layout have **not** been verified here. The GitHub Actions workflow includes Python tests, JavaScript/shell checks, and a Docker lifecycle smoke test; a workflow file is not proof that CI has run successfully.
+Tests cover archive verification, HTTP protections, rollback and undo, safety failures, stale previews, source isolation, pairing and hourly captures. The optional native integration test requires a writable Btrfs directory. Run it with `LTM_BTRFS_TEST_DIR="$HOME" python3 -m unittest discover -s tests -p test_rollback.py -v` on a suitable test filesystem. It prints the disposable directory and leaves its subvolumes for inspection.
 
 ## Publish
 

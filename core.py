@@ -18,7 +18,7 @@ def now():
 
 
 class TimeMachine:
-    def __init__(self, data, source=None):
+    def __init__(self, data, source=None, rollback=None):
         self.data = Path(data).resolve()
         self.source = Path(source).resolve() if source else self.data / 'source'
         if self.source == self.data or self.source in self.data.parents:
@@ -51,6 +51,11 @@ class TimeMachine:
                 file_count INTEGER NOT NULL, files TEXT NOT NULL
             );
             ''')
+
+        self.rollback = None
+        if rollback:
+            from rollback import Rollback
+            self.rollback = Rollback(self, rollback)
 
     @contextmanager
     def db(self):
@@ -94,20 +99,28 @@ class TimeMachine:
             {'path': name, 'size': item['size'], 'sha256': item['sha256']}
             for name, item in entries[:1000]]}
 
-    def create(self, label='Manual snapshot'):
+    def create(self, label='Manual snapshot', kind='single', pre=None):
         if not isinstance(label, str) or not 1 <= len(label.strip()) <= 80:
             raise ValueError('Label must contain 1–80 characters')
         with self.lock:
-            path = archive_tools.create(self.source, self.backups)
+            snapshot_id = uuid.uuid4().hex
+            root = self.source
+            if self.rollback:
+                self.rollback.validate_pair(kind, pre)
+                root, entries = self.rollback.capture(snapshot_id)
+            elif kind != 'single' or pre is not None:
+                raise ValueError('Enable rollback mode for typed snapshots')
+            path = archive_tools.create(root, self.backups)
             try:
                 manifest = archive_tools.verify(path)
-                snapshot_id = uuid.uuid4().hex
                 timestamp = now()
                 with self.db() as conn:
                     conn.execute('INSERT INTO snapshots VALUES (?,?,?,?,?,?,?,?,?)',
                         (snapshot_id, label.strip(), timestamp, path.name, len(manifest['files']),
                          sum(item['size'] for item in manifest['files'].values()),
                          json.dumps(manifest), 'verified', timestamp))
+                    if self.rollback:
+                        self.rollback.record(conn, snapshot_id, entries, manifest, kind, pre)
             except Exception:
                 path.unlink(missing_ok=True)
                 raise

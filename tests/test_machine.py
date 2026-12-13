@@ -142,6 +142,25 @@ class HttpTests(unittest.TestCase):
         self.assertEqual(self.request('/server.py')[0],404)
         self.assertEqual(self.request('/api/snapshots/'+'a'*32+'/files')[0],404)
 
+    def test_rollback_api(self):
+        self.assertEqual(self.request('/api/snapshots/'+'a'*32+'/rollback',{})[0],403)
+        from rollback import Rollback
+        self.machine.rollback = Rollback(self.machine, 'archive')
+        self.request('/api/demo', {})
+        point = self.request('/api/state')[1]['snapshots'][-1]['id']
+        prefix = '/api/snapshots/' + point
+        code, preview = self.request(prefix + '/preview', {})
+        self.assertEqual(code, 200)
+        self.assertEqual(self.request(prefix + '/rollback', preview)[0], 400)
+        preview['confirm'] = 'ROLL BACK'
+        self.assertEqual(self.request(prefix + '/rollback', preview, {'X-Time-Machine-Token':'bad'})[0], 403)
+        code, result = self.request(prefix + '/rollback', preview)
+        self.assertEqual(code, 200)
+        self.assertTrue((self.machine.source / 'retired.txt').exists())
+        self.assertFalse((self.machine.source / 'release-notes.txt').exists())
+        mode = self.request('/api/state')[1]['rollback']
+        self.assertEqual(mode['points'][result['safety']]['kind'], 'safety')
+
     def test_disposable_http_lifecycle_smoke(self):
         from smoke_test import run
         run(self.base)
