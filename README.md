@@ -24,6 +24,14 @@ Use your distribution's package manager to install the following components.
 
 Tk uses X11 or XWayland. Disk imaging works independently of Snapper. There are no Python packages to install with pip.
 
+To check which Tk version the installer’s Python interpreter can use, run this as your regular user.
+
+```bash
+/usr/bin/python3 -I -c 'import tkinter; print(tkinter.TkVersion)'
+```
+
+If you see `No module named 'tkinter'` or `No module named '_tkinter'`, install your distribution’s Tkinter package for `/usr/bin/python3` and repeat the check. The installer uses this interpreter even when a virtual environment is active.
+
 [Download the source ZIP](https://github.com/cuzzaintit321/linux-time-machine/archive/refs/heads/main.zip), extract it and run `sudo sh install.sh` inside the extracted directory. Alternatively, use Git.
 
 ```bash
