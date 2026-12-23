@@ -1,5 +1,7 @@
 # Linux Time Machine
 
+[![Automated checks](https://github.com/cuzzaintit321/linux-time-machine/actions/workflows/checks.yml/badge.svg)](https://github.com/cuzzaintit321/linux-time-machine/actions/workflows/checks.yml)
+
 ![Linux Time Machine](docs/project-banner.webp)
 
 Linux Time Machine is a **native Linux desktop app** for taking system snapshots before an upgrade, preparing a root rollback, and creating verified images of whole disks. It opens from your applications menu and runs locally without a browser, web server, or network connection.
@@ -12,6 +14,18 @@ Linux Time Machine is a **native Linux desktop app** for taking system snapshots
 | Check an existing backup | **Disk images → Verify image set** | The size and SHA-256 checksum of each image in the manifest |
 
 **For complete system coverage, image every disk that holds boot files, the OS or user data.** A live root snapshot can omit separate volumes. A snapshot kept on the original disk can also be lost with that disk.
+
+## Engineering overview
+
+A Linux recovery toolkit with separate desktop flows for Snapper/Btrfs snapshots, root rollback planning and whole-disk image verification. Snapshot coverage, disk-image coverage, and restoration prerequisites are different guarantees; validate a recovery plan independently before destructive operations.
+
+**Source map**
+
+- [`desktop.py`](desktop.py) — Desktop application.
+- [`system.py`](system.py) — System and device integration.
+- [`rollback.py`](rollback.py) — Rollback logic.
+- [`archive_tools.py`](archive_tools.py) — Archive operations.
+- [`tests`](tests) — Regression suite.
 
 ## Install the desktop app
 
