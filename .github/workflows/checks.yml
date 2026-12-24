@@ -1,7 +1,10 @@
 name: checks
+
 on: [push, pull_request]
+
 permissions:
   contents: read
+
 jobs:
   tests:
     runs-on: ubuntu-latest
@@ -13,9 +16,21 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - run: python -m unittest discover -s tests -v
-      - run: node --check web/app.js
-      - run: bash -n publish.sh
+      - name: Install lint and security tools
+        run: python -m pip install --no-cache-dir ruff bandit
+      - name: Lint Python sources
+        run: ruff check .
+      - name: Security scan Python sources
+        run: >-
+          bandit -c pyproject.toml -r
+          archive_tools.py core.py desktop.py rollback.py server.py smoke_test.py system.py
+      - name: Run unit tests with ResourceWarning as errors
+        run: python -W error::ResourceWarning -m unittest discover -s tests -v
+      - name: Check dashboard JavaScript syntax
+        run: node --check web/app.js
+      - name: Check shell script syntax
+        run: bash -n install.sh publish.sh
+
   docker-smoke:
     runs-on: ubuntu-latest
     steps:
@@ -23,9 +38,12 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: docker compose config --quiet
-      - run: docker compose up --build -d --wait --wait-timeout 120
-      - run: python smoke_test.py
+      - name: Validate Compose configuration
+        run: docker compose config --quiet
+      - name: Start hardened container
+        run: docker compose up --build -d --wait --wait-timeout 120
+      - name: Run HTTP lifecycle smoke test
+        run: python smoke_test.py
       - name: Logs on failure
         if: failure()
         run: docker compose logs --tail=50

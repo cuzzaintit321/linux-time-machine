@@ -1,5 +1,7 @@
 # Linux Time Machine
 
+[![checks](https://github.com/cuzzaintit321/linux-time-machine/actions/workflows/checks.yml/badge.svg)](https://github.com/cuzzaintit321/linux-time-machine/actions/workflows/checks.yml)
+
 ![Linux Time Machine](docs/project-banner.webp)
 
 Linux Time Machine is a **native Linux desktop app** for taking system snapshots before an upgrade, preparing a root rollback, and creating verified images of whole disks. It opens from your applications menu and runs locally without a browser, web server, or network connection.
@@ -218,14 +220,35 @@ Archive limits apply in every mode. Each archive allows 10 GiB of uncompressed m
 docker compose up --build -d --wait
 ```
 
-Open [the dashboard](http://127.0.0.1:8780) and click **Load demo history**. The supplied Compose setup uses a named volume and separate-file recovery. Run the host commands above for whole-folder rollback. Stop with `docker compose down` to retain the demo volume.
+Open [the dashboard](http://127.0.0.1:8780) and click **Load demo history**. The supplied Compose setup runs as an unprivileged UID (`10001`), mounts `/data` as a persistent volume, enforces a read-only root filesystem with dropped capabilities, exposes a `/health` readiness check, and limits binding to `127.0.0.1:8780`. Run the host commands above for whole-folder rollback. Stop with `docker compose down` to retain the demo volume.
+
+### Server configuration options
+
+`server.py` accepts `--data` (workspace path, default `data`), `--source` (existing directory to snapshot), `--rollback` (`archive` or `btrfs`), `--hourly` (automatic hourly snapshots while running), `--host` (default `127.0.0.1`), `--port` (default `8780`), and `--demo`. No `.env` file or external secrets are required; optional environment variables for staging and Btrfs integration tests are documented in [.env.example](.env.example).
 
 </details>
+
+## Architecture and Documentation
+
+- [Architecture Overview](docs/ARCHITECTURE.md) — Subsystems, data flows, privilege boundaries, and storage layout
+- [Security Policy](SECURITY.md) — Threat model, controls, and vulnerability reporting
+- [Contributing](CONTRIBUTING.md) — Local checks and code/security standards
+- [Changelog](CHANGELOG.md) — Release history and hardening summary
 
 ## Development and testing
 
 ```bash
-python3 -m unittest discover -s tests -v
+ruff check .
+bandit -c pyproject.toml -r archive_tools.py core.py desktop.py rollback.py server.py smoke_test.py system.py
+python3 -W error::ResourceWarning -m unittest discover -s tests -v
+node --check web/app.js
+bash -n install.sh publish.sh
+docker compose config --quiet
+```
+
+Optional desktop entry validation when `desktop-file-utils` is installed:
+
+```bash
 desktop-file-validate linux-time-machine.desktop
 ```
 

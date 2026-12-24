@@ -4,13 +4,22 @@ services:
     restart: unless-stopped
     ports: ["127.0.0.1:8780:8780"]
     volumes: ["machine_data:/data"]
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=64m
     read_only: true
     cap_drop: [ALL]
-    security_opt: ["no-new-privileges:true"]
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 128
+    mem_limit: 512m
+    cpus: 1.0
+    stop_grace_period: 10s
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8780/health', timeout=3)"]
       interval: 15s
       timeout: 5s
       retries: 3
+      start_period: 10s
+
 volumes:
   machine_data:
