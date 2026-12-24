@@ -1,10 +1,11 @@
 import os
-from pathlib import Path
 import subprocess
 import tempfile
 import unittest
-from unittest.mock import patch
+from pathlib import Path
+from unittest.mock import Mock, patch
 
+import rollback
 from core import TimeMachine
 from rollback import inventory
 from server import timeline
@@ -30,7 +31,7 @@ class RollbackTests(unittest.TestCase):
         self.body = dict(self.r.preview(self.id), confirm='ROLL BACK')
 
     def test_exchange_and_undo(self):
-        self.assertEqual(self.body['changes'], dict(add=1, remove=1, replace=1))
+        self.assertEqual(self.body['changes'], {'add': 1, 'remove': 1, 'replace': 1})
         result = self.r.apply(self.id, self.body)
         self.assertEqual(inventory(self.src), self.old)
         self.assertEqual(inventory(Path(result['original'])), self.live)
@@ -63,7 +64,6 @@ class RollbackTests(unittest.TestCase):
         self.m.create('After', 'post', self.id)
         with self.assertRaises(ValueError):
             self.m.create('Duplicate', 'post', self.id)
-        from unittest.mock import Mock
         stop = Mock()
         stop.wait.side_effect = [False, True]
         timeline(self.m, stop)
@@ -79,10 +79,24 @@ class RollbackTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.r.preview(legacy)
 
-    def test_refuse_links(self):
+    def test_refuse_links_hardlinks_and_special_bits(self):
         (self.src / 'link').symlink_to('run')
         with self.assertRaises(ValueError):
             self.r.apply(self.id, self.body)
+        (self.src / 'link').unlink()
+
+        os.link(self.src / 'run', self.src / 'hardlink')
+        with self.assertRaises(ValueError):
+            inventory(self.src)
+        (self.src / 'hardlink').unlink()
+
+        (self.src / 'run').chmod(0o4750)
+        with self.assertRaises(ValueError):
+            inventory(self.src)
+
+    def test_missing_btrfs_binary_raises_file_not_found(self):
+        with patch('rollback.shutil.which', return_value=None), self.assertRaises(FileNotFoundError):
+            rollback.snapshot(self.src, self.data / 'snap')
 
     @unittest.skipUnless(os.getenv('LTM_BTRFS_TEST_DIR'), 'requires writable Btrfs test directory')
     def test_native(self):
